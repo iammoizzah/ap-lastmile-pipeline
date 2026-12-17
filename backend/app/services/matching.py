@@ -147,7 +147,7 @@ def _fmt(amount: float) -> str:
 
 
 # --- Date sanity ---------------------------------------------------------------
-_DATE_FORMATS = ["%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y", "%Y-%m-%d",
+_DATE_FORMATS = ["%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%d/%m/%y", "%d-%m-%y", "%d.%m.%y", "%Y-%m-%d",
                  "%d %b %Y", "%d %b %y", "%d %B %Y", "%d %B %y"]
 
 
