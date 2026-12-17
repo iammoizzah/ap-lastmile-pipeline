@@ -52,7 +52,7 @@ def test_unknown_vendor_is_flagged_and_needs_override_reason_to_approve(client):
                      json={"action": "approve", "reason": "Known new supplier, verified by phone",
                            "reviewer": "alice"})
     assert ok.status_code == 200
-    assert ok.json()["status"] == "approved"
+    assert ok.json()["status"] == "posted"  # approval posts straight to the ERP
 
 
 def test_reject_requires_reason_and_cannot_be_decided_twice(client):
@@ -73,7 +73,7 @@ def test_edit_corrects_total_rematches_and_clears_flags(client):
                     json={"action": "edit", "edited_fields": {"total": "193.00"}})
     assert r.status_code == 200, r.text  # no override reason needed: edit resolved the flag
     assert r.json()["remaining_flags"] == []
-    assert r.json()["status"] == "approved"
+    assert r.json()["status"] == "posted"
 
 
 def test_duplicate_upload_is_flagged(client):
@@ -99,7 +99,8 @@ def test_audit_trail_records_ai_and_human_steps_with_before_after(client):
     client.post(f"/review/{inv['invoice_id']}/decision",
                 json={"action": "edit", "edited_fields": {"total": "193.00"}, "reviewer": "bob"})
     trail = client.get(f"/review/{inv['invoice_id']}").json()["audit_trail"]
-    assert [a["action"] for a in trail] == ["invoice_extracted", "invoice_matched", "invoice_edit"]
+    assert [a["action"] for a in trail] == ["invoice_extracted", "invoice_matched", "invoice_edit",
+                                            "erp_posted"]
     assert trail[0]["actor"] == "system" and trail[2]["actor"] == "reviewer:bob"
     assert trail[2]["before"]["total"] == 410.0 and trail[2]["after"]["total"] == 193.0
     assert trail[2]["before"]["status"] == "pending_review" and trail[2]["after"]["status"] == "approved"
