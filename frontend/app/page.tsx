@@ -6,7 +6,9 @@ import InvoiceDetail from "../components/InvoiceDetail";
 
 const TABS = [
   { key: "pending_review", label: "Needs review" },
-  { key: "approved", label: "Approved" },
+  { key: "post_failed", label: "Posting failed" },
+  { key: "approved", label: "Approved, not posted" },
+  { key: "posted", label: "Posted to ERP" },
   { key: "rejected", label: "Rejected" },
 ];
 
