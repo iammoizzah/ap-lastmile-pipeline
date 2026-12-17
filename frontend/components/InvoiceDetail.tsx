@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Detail, decide, fileUrl, getDetail, money } from "../lib/api";
+import { Detail, decide, fileUrl, getDetail, money, postToErp } from "../lib/api";
 
 type FieldInfo = { value: string | null; confidence: number; reason: string };
 const pct = (n: number | null) => (n === null ? "—" : `${Math.round(n * 100)}%`);
@@ -41,7 +41,24 @@ export default function InvoiceDetail({ id, onDecided }: { id: string; onDecided
         edited_fields: action === "edit" ? edits : undefined,
       });
       const verb = action === "reject" ? "Rejected" : action === "edit" ? "Corrected and approved" : "Approved";
-      onDecided(id, `${verb}${r.remaining_flags.length > 0 && action !== "reject" ? " with an override" : ""}.`);
+      const override = r.remaining_flags.length > 0 && action !== "reject" ? " with an override" : "";
+      const erp = r.erp?.status === "posted" ? ` Posted to the ERP as ${r.erp.erp_document_id}.`
+        : r.erp?.status === "failed" ? ` Posting to the ERP failed: ${r.erp.last_error}` : "";
+      onDecided(id, `${verb}${override}.${erp}`);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+
+  async function retryPost() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await postToErp(id);
+      onDecided(id, r.status === "posted"
+        ? `Posted to the ERP as ${r.erp.erp_document_id} after ${r.erp.attempts} attempts in total.`
+        : `Posting failed again: ${r.erp.last_error}`);
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -122,7 +139,33 @@ export default function InvoiceDetail({ id, onDecided }: { id: string; onDecided
             </div>
           </div>
         ) : (
-          <p className="pill">{d.status}</p>
+          <p className="pill">{d.status.replace(/_/g, " ")}</p>
+        )}
+
+        {d.erp_posting && (
+          <>
+            <h3>ERP</h3>
+            <dl className="fields">
+              <div className="field"><dt>Status</dt><dd>{d.erp_posting.status === "posted"
+                ? `Posted as ${d.erp_posting.erp_document_id}`
+                : d.erp_posting.status === "failed" ? "Not posted" : "Posting…"}</dd></div>
+              <div className="field"><dt>Attempts</dt><dd>{d.erp_posting.attempts}
+                {d.erp_posting.last_error && <small>Last error: {d.erp_posting.last_error}</small>}</dd></div>
+              {d.expected_payment && (
+                <div className="field"><dt>Payment</dt><dd>
+                  <span className="amount">{money(d.expected_payment.amount)}</span>
+                  <small>expected by {d.expected_payment.expected_date ?? "—"}</small></dd></div>
+              )}
+            </dl>
+            {d.status === "post_failed" && (
+              <div className="decide">
+                {error && <div className="banner bad" role="alert">{error}</div>}
+                <div className="buttons">
+                  <button className="primary" disabled={busy} onClick={retryPost}>Retry posting</button>
+                </div>
+              </div>
+            )}
+          </>
         )}
 
         <details className="history">

@@ -9,6 +9,9 @@ Rules enforced here (these are the governance story, not UI niceties):
   * Every decision writes a before/after audit row in the same transaction.
   * An edit corrects the extracted fields, re-runs matching on the corrected
     values, and then approves. Flags are judged after the correction.
+  * Approval is committed first, then the invoice is posted to the ERP (when the
+    tenant has `post_to_erp_on_approval`). An ERP outage never undoes a decision;
+    the invoice lands in `post_failed` and can be retried from /erp.
 """
 from typing import Literal, Optional
 
@@ -16,11 +19,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, field_validator
 from sqlalchemy.orm import Session
 
+from app.connectors.registry import ConnectorFactory, get_erp_connector_factory
 from app.database import get_db
-from app.models.models import AuditLog, Invoice, PurchaseOrder, ReviewDecision
+from app.models.models import (
+    AuditLog, ErpPosting, ExpectedPayment, Invoice, PurchaseOrder, ReviewDecision,
+)
 from app.services.audit import invoice_snapshot, log_event
 from app.services.matching import decide_route, get_config, normalize_flags, risk_score
 from app.services.pipeline import run_matching
+from app.services.posting import payment_summary, post_invoice, posting_summary
 from app.services.tenancy import get_demo_tenant
 
 router = APIRouter()
@@ -101,9 +108,13 @@ def review_detail(invoice_id: str, db: Session = Depends(get_db)):
 
     item = _queue_item(inv, cfg)
     item["flags"] = [f.to_dict() for f in normalize_flags(inv.anomaly_flags)]
+    posting = db.query(ErpPosting).filter(ErpPosting.invoice_id == inv.id).first()
+    payment = db.query(ExpectedPayment).filter(ExpectedPayment.invoice_id == inv.id).first()
     return {
         **item,
         "matched_po": po,
+        "erp_posting": posting_summary(posting),
+        "expected_payment": payment_summary(payment),
         "file_url": f"/invoices/{inv.id}/file",
         "audit_trail": [
             {"at": a.created_at.isoformat() if a.created_at else None, "actor": a.actor,
@@ -114,7 +125,8 @@ def review_detail(invoice_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/{invoice_id}/decision")
-def decide(invoice_id: str, body: DecisionRequest, db: Session = Depends(get_db)):
+def decide(invoice_id: str, body: DecisionRequest, db: Session = Depends(get_db),
+           erp_factory: ConnectorFactory = Depends(get_erp_connector_factory)):
     tenant = get_demo_tenant(db)
     inv = _get_invoice(db, tenant.id, invoice_id)
 
@@ -172,5 +184,11 @@ def decide(invoice_id: str, body: DecisionRequest, db: Session = Depends(get_db)
         before=before, after=after)
 
     db.commit()
+
+    posting = None
+    cfg = get_config(tenant.config)
+    if body.action != "reject" and cfg["post_to_erp_on_approval"]:
+        posting = post_invoice(db, inv, tenant, erp_factory(cfg))  # commits as it goes
+
     return {"invoice_id": inv.id, "status": inv.status, "action": body.action,
-            "remaining_flags": [f.code for f in flags]}
+            "remaining_flags": [f.code for f in flags], "erp": posting_summary(posting)}

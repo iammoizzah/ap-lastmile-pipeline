@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
-    Column, String, Float, DateTime, ForeignKey, JSON, Text, Boolean
+    Column, String, Float, DateTime, ForeignKey, Integer, JSON, Text, Boolean, UniqueConstraint
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
@@ -81,7 +81,7 @@ class Invoice(Base):
     anomaly_flags = Column(JSON, default=list)  # e.g. ["no_po_match", "amount_mismatch", "duplicate"]
 
     status = Column(String, default="pending_review")
-    # pending_review | approved | rejected | posted
+    # pending_review | approved | rejected | posted | post_failed
 
 
 class ReviewDecision(Base):
@@ -142,3 +142,40 @@ class AuditLog(Base):
     after_state = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
+
+
+class ErpPosting(Base):
+    """Our side of a write to the ERP: one row per invoice, however many attempts it takes.
+    The idempotency key is derived from the invoice, so every retry (automatic or manual)
+    sends the same key and the ERP can recognise a repeat instead of booking it twice."""
+    __tablename__ = "erp_postings"
+    id = Column(UUID(as_uuid=False), primary_key=True, default=gen_uuid)
+    tenant_id = Column(UUID(as_uuid=False), ForeignKey("tenants.id"), nullable=False)
+    invoice_id = Column(UUID(as_uuid=False), ForeignKey("invoices.id"), nullable=False, unique=True)
+    connector = Column(String, nullable=False)
+    idempotency_key = Column(String, nullable=False, unique=True)
+    status = Column(String, default="pending")  # pending | posted | failed
+    attempts = Column(Integer, default=0)
+    last_error = Column(Text, nullable=True)
+    erp_document_id = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    posted_at = Column(DateTime, nullable=True)
+
+
+class MockErpDocument(Base):
+    """Storage owned by the mock ERP, standing in for the AP ledger of SAP, NetSuite or
+    similar. Only app/connectors/mock_erp.py writes here; the pipeline never reads it
+    directly, just as it could not read a real ERP's tables."""
+    __tablename__ = "mock_erp_documents"
+    __table_args__ = (UniqueConstraint("tenant_id", "idempotency_key", name="uq_mock_erp_idempotency"),)
+    id = Column(UUID(as_uuid=False), primary_key=True, default=gen_uuid)
+    tenant_id = Column(UUID(as_uuid=False), nullable=False)
+    document_number = Column(String, nullable=False)
+    idempotency_key = Column(String, nullable=False)
+    vendor_name = Column(String, nullable=False)
+    invoice_date = Column(String, nullable=True)
+    amount = Column(Float, nullable=False)
+    currency = Column(String, default="MYR")
+    po_number = Column(String, nullable=True)
+    source_invoice_id = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)

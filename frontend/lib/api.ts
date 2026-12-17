@@ -11,9 +11,16 @@ export interface AuditEntry {
   at: string | null; actor: string; action: string;
   before: Record<string, unknown> | null; after: Record<string, unknown> | null;
 }
+export interface ErpPosting {
+  status: "pending" | "posted" | "failed"; connector: string; erp_document_id: string | null;
+  attempts: number; last_error: string | null; idempotency_key: string; posted_at: string | null;
+}
+export interface ExpectedPayment { id: string; amount: number; status: string; expected_date: string | null }
 export interface Detail extends Omit<QueueItem, "flags"> {
   flags: Flag[];
   matched_po: { id: string; po_number: string; expected_amount: number; status: string } | null;
+  erp_posting: ErpPosting | null;
+  expected_payment: ExpectedPayment | null;
   audit_trail: AuditEntry[];
 }
 export interface DecisionBody {
@@ -44,9 +51,13 @@ export const getQueue = (status: string) =>
   request<{ count: number; items: QueueItem[] }>(`/review/queue?status=${status}&limit=200`);
 export const getDetail = (id: string) => request<Detail>(`/review/${id}`);
 export const decide = (id: string, body: DecisionBody) =>
-  request<{ invoice_id: string; status: string; action: string; remaining_flags: string[] }>(
+  request<{ invoice_id: string; status: string; action: string; remaining_flags: string[]; erp: ErpPosting | null }>(
     `/review/${id}/decision`,
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+export const postToErp = (id: string) =>
+  request<{ invoice_id: string; status: string; already_posted: boolean; erp: ErpPosting }>(
+    `/erp/invoices/${id}/post`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reviewer: "demo-reviewer" }) });
 export const fileUrl = (id: string) => `${API}/invoices/${id}/file`;
 export const money = (n: number | null) =>
   n === null ? "—" : n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

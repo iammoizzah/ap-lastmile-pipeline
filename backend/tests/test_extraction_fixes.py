@@ -78,3 +78,68 @@ def test_company_name_containing_a_place_word_is_still_a_company():
     # real SROIE receipt: "TAMAN" is part of the branch name, not an address line
     text = "BOOK TA .K (TAMAN DAYA) SDN BHD\nNO.53 55,57 & 59, JALAN SAGU 18, TAMAN DAYA,\n81100 JOHOR BAHRU"
     assert company_of(text) == "BOOK TA .K (TAMAN DAYA) SDN BHD"
+
+
+# --- Evidence-voting totals (OCR text taken from real SROIE development receipts) ---
+
+def test_total_includes_gst_with_zero_rate_is_confirmed_by_cash_minus_change():
+    # used to be discarded as a tax line, then the fallback picked the cash tendered (5.00)
+    t = total_of("*Total Qty: 1.00 0.90\nTotal Includes GST 0% 0.80\nCash 5.00\nChange 4.10")
+    assert t.value == "0.90"
+
+
+def test_cash_tendered_is_never_the_fallback_total():
+    t = total_of("1 WALK 1.70 1.70 1.70 ZRL\nTotal Includes GST 0% 170\nCash 100.00\nChange 98.30")
+    assert t.value == "1.70"
+
+
+def test_total_in_the_middle_of_a_line_is_found():
+    t = total_of("Totai Saving 0.00 Total 133.70\nCash 140.00\nChange 6.30")
+    assert t.value == "133.70"
+    assert t.confidence >= 0.95  # TOTAL line and cash - change agree
+
+
+def test_rounded_total_is_the_amount_payable():
+    assert total_of("Rounding Adj. : 0.01\nRounded Total (RM): 46.65\nCash 51.65\n"
+                    "Cash Change 5.00").value == "46.65"
+    assert total_of("Total (Inclusive of GST): 23.79\nRounding Adj: 0.01").value == "23.80"
+
+
+def test_comma_decimal_from_ocr_is_read_as_an_amount():
+    assert total_of("Total Ri 18,70\nCASH (MYR) 20.00\nCHANGE 1.30").value == "18.70"
+
+
+def test_disagreeing_evidence_lowers_confidence():
+    # TOTAL line says 7.40, cash - change says 7.60: a human should look
+    t = total_of("TOTAL QUANTITY 1\nTOTAL 7.40\nCASH 8.00\nCHANGE 0.40")
+    assert t.value == "7.40"
+    assert t.confidence < 0.7
+
+
+def test_total_quantity_and_savings_lines_are_not_totals():
+    assert total_of("Total Savings 9.00\nTOTAL 7.95").value == "7.95"
+
+
+# --- Dates ---
+
+def date_of(text):
+    return extract_fields(text).date
+
+
+def test_dotted_short_date():
+    assert date_of("23.03.18 14:59").value == "23.03.18"
+
+
+def test_letter_o_read_for_zero_in_a_date():
+    assert date_of("RECEIPT #2 CSQOOS1383 DATE: O7/12/2017").value == "07/12/2017"
+
+
+def test_impossible_dates_are_rejected():
+    assert date_of("92/01/2018 Cashier: 123").value is None
+    assert date_of("Date. 09/02/2078").value is None
+
+
+def test_labelled_date_beats_card_expiry_and_promotions():
+    r = date_of("29 AUG - 3 Sept 2017 PROMO\n20/08/17 12:48 Slip No.: 9020374693\n"
+                "Card Expiry: 31/08/20")
+    assert r.value == "20/08/17"

@@ -76,6 +76,29 @@ The PO disagreements are largely by construction: 42% of the held-out receipts w
 
 The duplicate rule fires on ordinary repeat retail purchases and is a candidate for tightening. It was not changed after the held-out run, because that would contaminate the result.
 
+## Extraction v3: OCR setting and evidence-voting totals (development set only)
+
+After the held-out run above, the OCR experiment (`scripts/ocr_experiment.py`) and a review of the remaining misses showed that most lost accuracy was in the parser, not in Tesseract:
+
+- The app was still calling default Tesseract. The best setting on the development set was the untouched image with `--psm 6` (`raw_psm6`). Every upscale or threshold variant scored lower, because SROIE scans are already high enough resolution.
+- On the 60 receipts in that experiment, the correct total was in the OCR text for 85% of them but was extracted for only 62%. The parser threw away lines like `Total Includes GST 0% 10.40` as tax lines, only matched `TOTAL` at the start of a line, and fell back to the largest number on the receipt, which was usually the cash tendered.
+
+Total extraction now collects every piece of evidence (TOTAL lines, rounded totals, cash tendered minus change, subtotal plus rounding) and lets equal amounts vote. Confidence comes from how much independent evidence agrees. If two sources disagree, confidence drops to 0.6, which sends the invoice to review. Date extraction now rejects impossible calendar dates, reads `O` as `0` inside dates, accepts `23.03.18`, and prefers a line labelled DATE over card-expiry or promotion dates.
+
+Results on the 100 **development** receipts (OCR'd once and cached, so before and after use identical text):
+
+| | Before (default Tesseract, v2 parser) | After (`raw_psm6`, v3 parser) |
+|---|---|---|
+| Company | 72% | 71% |
+| Date | 79% | 83% |
+| Total | 61% | 82% |
+| Overall | 70.7% | 78.7% |
+| Wrong totals reported with confidence ≥ 0.85 | 9 | 1 |
+
+Total confidence is now well calibrated on this set: 39 of 39 totals scored at least 0.95 were correct, as were 15 of 16 between 0.85 and 0.95.
+
+**These are development-set numbers and are optimistic.** The changes were made while looking at these receipts. The held-out set above was already used to report the frozen v2 extractor, so an honest v3 number needs a fresh, never-inspected sample from the SROIE train split (excluding the 100 held-out receipts). Run it once and report it as is.
+
 ## What this shows
 
 1. **Extraction alone is not safe to automate.** On unseen receipts it gets the vendor or total wrong more than half the time.
