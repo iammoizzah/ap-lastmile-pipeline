@@ -31,6 +31,12 @@ DEFAULT_CONFIG = {
     # Safety default: even "fast track" invoices wait for a human unless the
     # tenant explicitly opts in. Nothing auto-approves out of the box.
     "auto_approve_enabled": False,
+    # ERP write-back (Milestone 4)
+    "post_to_erp_on_approval": True,  # approving an invoice posts it straight to the ERP
+    "erp_max_attempts": 3,            # attempts per posting run before it is marked post_failed
+    "erp_retry_backoff_seconds": 0.5, # first retry waits this long, then doubles
+    "payment_terms_days": 30,         # expected payment date = invoice date + terms
+    "erp": {"connector": "mock", "failure_rate": 0.0, "timeout_rate": 0.0},
 }
 
 # code -> severity. High-severity flags force the reviewer to justify an approval.
