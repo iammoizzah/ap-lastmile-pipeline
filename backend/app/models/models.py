@@ -81,7 +81,7 @@ class Invoice(Base):
     anomaly_flags = Column(JSON, default=list)  # e.g. ["no_po_match", "amount_mismatch", "duplicate"]
 
     status = Column(String, default="pending_review")
-    # pending_review | approved | rejected | posted | post_failed
+    # pending_review | approved | rejected | posted | post_failed | paid
 
 
 class ReviewDecision(Base):
@@ -112,9 +112,11 @@ class BankTransaction(Base):
     tenant_id = Column(UUID(as_uuid=False), ForeignKey("tenants.id"), nullable=False)
     upload_batch_id = Column(String, nullable=True)
     txn_date = Column(DateTime, nullable=False)
-    amount = Column(Float, nullable=False)
+    amount = Column(Float, nullable=False)  # signed: negative = money out of our account
     description_raw = Column(String, nullable=True)
     reference_raw = Column(String, nullable=True)
+    status = Column(String, default="unmatched")  # unmatched | suggested | matched
+    raw_row = Column(JSON, nullable=True)  # the statement row exactly as uploaded
 
 
 class ReconciliationMatch(Base):
@@ -125,7 +127,10 @@ class ReconciliationMatch(Base):
     expected_payment_id = Column(UUID(as_uuid=False), ForeignKey("expected_payments.id"), nullable=True)
     match_confidence = Column(Float, nullable=True)
     match_reason = Column(Text, nullable=True)
+    amount_difference = Column(Float, nullable=True)  # bank amount minus expected (fees)
+    match_type = Column(String, default="suggested")  # suggested (by the matcher) | manual
     status = Column(String, default="suggested")  # suggested | confirmed | rejected
+    decision_reason = Column(Text, nullable=True)
     reviewer_id = Column(UUID(as_uuid=False), ForeignKey("users.id"), nullable=True)
     decided_at = Column(DateTime, nullable=True)
 
