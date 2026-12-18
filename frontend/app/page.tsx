@@ -9,6 +9,7 @@ const TABS = [
   { key: "post_failed", label: "Posting failed" },
   { key: "approved", label: "Approved, not posted" },
   { key: "posted", label: "Posted to ERP" },
+  { key: "paid", label: "Paid" },
   { key: "rejected", label: "Rejected" },
 ];
 
@@ -61,6 +62,7 @@ export default function Home() {
           ))}
         </nav>
         <span className="count">{items.length} in this list</span>
+        <a className="navlink" href="/reconcile">Reconciliation →</a>
       </header>
       {error && <div className="banner bad" role="alert">{error}</div>}
       {notice && <div className="banner good" role="status" onClick={() => setNotice(null)}>{notice}</div>}

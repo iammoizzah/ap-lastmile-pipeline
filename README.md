@@ -39,13 +39,21 @@ flowchart LR
         F --> P
     end
 
-    EP -. "Milestone 5" .-> BR["Bank reconciliation"]
+    subgraph recon["5 · Bank reconciliation"]
+        CSV["Bank statement CSV<br/>(any bank, mapped per tenant)"] --> PARSE["Parser<br/>dedupes re-uploads"]
+        PARSE --> RM["Matcher<br/>amount ± fee · date window<br/>ERP doc / PO / vendor in text"]
+        EP --> RM
+        RM --> RQ{"Reviewer<br/>confirm · reject · manual match"}
+        RQ -- "confirm" --> PAID["Invoice paid<br/>payment matched"]
+        RM -- "no match" --> UN["Unexplained bank lines<br/>+ overdue payments"]
+    end
 
     AUD[("Audit log<br/>append-only<br/>actor · before · after")]
     EX -.-> AUD
     M -.-> AUD
     D -.-> AUD
     P -.-> AUD
+    RQ -.-> AUD
 ```
 
 Every arrow into the audit log is written in the same transaction as the change it describes. The ERP is the one external system, so the posting service commits each attempt as it happens and never holds a database transaction open across the network call.
@@ -56,7 +64,8 @@ Every arrow into the audit log is written in the same transaction as the change 
 | Matching and routing | `backend/app/services/matching.py`, `pipeline.py` | Extraction is checked against a second source of truth (vendor master, POs, earlier invoices). Nothing auto-approves unless the tenant opts in. |
 | Review | `backend/app/routes/review.py`, `frontend/` | Rejections need a reason, overriding a high-severity flag needs a written reason, and a decision can't be made twice. |
 | ERP write-back | `backend/app/services/posting.py`, `backend/app/connectors/` | Same idempotency key on every attempt, so a lost response can't book an invoice twice. Transient errors are retried; business rejections are not. |
-| Audit | `backend/app/services/audit.py` | Insert-only log of every AI step, human decision and ERP attempt. |
+| Reconciliation | `backend/app/services/bank_csv.py`, `reconciliation.py`, `reconcile_pipeline.py` | Any bank's CSV layout is a tenant config, not code. Every suggested match states its amount, date and reference evidence. Matches are one-to-one, and nothing is confirmed without a reviewer unless the tenant opts in. |
+| Audit | `backend/app/services/audit.py` | Insert-only log of every AI step, human decision, ERP attempt and reconciliation decision. |
 
 ## Stack
 
@@ -88,7 +97,7 @@ docs/
 
 ## Status
 
-Milestones 1 to 4 are done: extraction, matching, human review and ERP write-back run end to end. Next are bank reconciliation (Milestone 5), then the metrics dashboard and deployment (Milestone 6). See the roadmap below and `docs/MVP_SPEC.md` §8.
+Milestones 1 to 5 are done: extraction, matching, human review, ERP write-back and bank reconciliation run end to end, from a receipt image to a paid invoice. Next is the metrics dashboard and deployment (Milestone 6). See the roadmap below and `docs/MVP_SPEC.md` §8.
 
 ## Local setup
 
@@ -122,6 +131,12 @@ cd ../frontend && npm install && npm run dev
 
 Run the tests with `cd backend && python -m pytest -q`. To watch the ERP retry path in the demo, set the tenant's config to `{"erp": {"connector": "mock", "failure_rate": 0.5}}`.
 
+To demo reconciliation, approve a few invoices (each one posts to the ERP and creates an expected payment), then build a statement and upload it at http://localhost:3000/reconcile:
+
+```bash
+cd backend && python scripts/make_bank_statement.py --out data/demo_statement.csv
+```
+
 ## Roadmap and Status
 
 The build is split into six milestones. Each one ends with something you can run and demo.
@@ -132,7 +147,7 @@ The build is split into six milestones. Each one ends with something you can run
 | 2   | Invoice ingestion and extraction with confidence | Done                                |
 | 3   | PO matching, review queue, audit log             | Done                                |
 | 4   | Mock ERP write-back and expected payments        | Done                                |
-| 5   | Bank reconciliation                              | Planned                             |
+| 5   | Bank reconciliation                              | Done                                |
 | 6   | Metrics dashboard and cloud deployment           | Planned                             |
 
 ### Milestone 1: Foundation
@@ -210,12 +225,27 @@ See [`docs/EVALUATION.md`](docs/EVALUATION.md) for the full method and results.
 
 **Objective:** match what the bank actually paid against what the books expected.
 
-- Upload a messy bank statement CSV.
-- Matcher using amount (tolerant of fees), date window and fuzzy reference, returning a confidence and a reason for each suggestion.
-- The same review pattern as invoices: confirm or reject suggestions, and unmatched items surface for a human.
-- Confirming a match updates both the bank transaction and the expected payment.
+- **Statement parser** (`app/services/bank_csv.py`): handles what real exports look like:
+  - preamble lines before the header, and comma, semicolon or tab delimiters
+  - a signed Amount column or separate Withdrawals/Deposits columns
+  - amounts written as `RM 1,234.50`, `(12.00)` or `12.00 DR`, and several date formats
+  - opening and closing balance rows
 
-**Done when:** uploading a synthetic statement produces suggested matches with reasons, and confirming one marks the expected payment as matched.
+  Column names are auto-detected, or set per tenant (`bank_csv` in the tenant config), so a new customer's bank is a config change, not a code change. Unreadable rows are reported by row number instead of failing the upload.
+- **Re-uploads are safe:** an overlapping or repeated statement never duplicates lines. Each identical line is imported only as many times as it appears beyond what is already stored, so two real same-day payments of the same amount still both count.
+- **Matcher** (`app/services/reconciliation.py`): pure functions that score each bank outflow against each expected payment:
+  - **amount:** a fee added or deducted is tolerated, up to the larger of an absolute amount and a percentage
+  - **date:** the payment must fall within a window of the due date
+  - **reference:** the ERP document number or PO number (even truncated), or else the start of the vendor's name
+
+  Every suggestion has a confidence and a reason, such as *"amount 38.40 is 0.50 less than expected 38.90 (within the 2.00 fee tolerance); paid 4 days after the expected date; bank text contains 'GERBANGALAFRES'…"*. Matches are one-to-one, so an invoice paid twice leaves the second payment unmatched. Near-ties are marked ambiguous.
+- **Review:** confirm, reject (with a reason; a rejected pairing is never suggested again), or match manually (with a reason) for what the matcher missed. Confirming updates the bank line, the expected payment (`matched`) and the invoice (`paid`) together, with a before/after audit entry on the invoice. Auto-confirm is off unless the tenant sets `recon_auto_confirm_min_confidence`.
+- **What still needs a person:** unexplained money out (duplicate payments, missing invoices, fees), and posted invoices still unpaid, marked overdue once past the date window.
+- **Screen:** `/reconcile` in the frontend, with statement upload, a summary, suggestions showing their evidence, unmatched lines with manual matching, and outstanding payments. Paid invoices get their own tab in invoice review.
+- **Demo data:** `scripts/make_bank_statement.py` builds a deliberately messy statement from the tenant's real expected payments. It includes fees, date drift, truncated names, missing references, one invoice paid twice, unpaid invoices and unrelated lines. `seed.py` no longer seeds bank lines.
+- **Tests:** parser formats, matcher rules and the API flow (99 tests in total).
+
+**Done when:** uploading a synthetic statement produces suggested matches with reasons, and confirming one marks the expected payment as matched. ✅
 
 ### Milestone 6: Metrics and deployment
 

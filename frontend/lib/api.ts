@@ -58,6 +58,47 @@ export const postToErp = (id: string) =>
   request<{ invoice_id: string; status: string; already_posted: boolean; erp: ErpPosting }>(
     `/erp/invoices/${id}/post`,
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reviewer: "demo-reviewer" }) });
+export interface BankLine {
+  id: string; date: string; amount: number; description: string | null; reference: string | null;
+  status: "unmatched" | "suggested" | "matched"; batch_id: string | null;
+}
+export interface OutstandingPayment {
+  id: string; invoice_id: string; amount: number; expected_date: string | null; vendor: string | null;
+  po_number: string | null; erp_document_id: string | null; status: string; overdue: boolean;
+}
+export interface MatchSuggestion {
+  id: string; confidence: number | null; reason: string | null; amount_difference: number | null;
+  ambiguous: boolean; transaction: BankLine; payment: OutstandingPayment;
+}
+export interface ConfirmedMatch {
+  id: string; match_type: "suggested" | "manual"; confidence: number | null; amount_difference: number | null;
+  decision_reason: string | null; transaction: BankLine; payment: OutstandingPayment;
+}
+export interface Reconciliation {
+  as_of: string;
+  summary: { suggested: number; confirmed: number; unmatched_transactions: number; unmatched_outflows: number;
+             outstanding_payments: number; overdue_payments: number };
+  suggestions: MatchSuggestion[]; confirmed: ConfirmedMatch[];
+  unmatched_transactions: BankLine[]; outstanding_payments: OutstandingPayment[];
+}
+export interface StatementResult {
+  batch_id: string; rows_read: number; inserted: number; duplicates_skipped: number;
+  errors: { row: number; error: string }[]; suggestions_created: number; auto_confirmed: number;
+}
+const json = (body: unknown): RequestInit =>
+  ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+export const getReconciliation = () => request<Reconciliation>("/reconcile");
+export const uploadStatement = (file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return request<StatementResult>("/reconcile/statements", { method: "POST", body: form });
+};
+export const decideMatch = (id: string, action: "confirm" | "reject", reason?: string) =>
+  request<{ match_id: string; status: string }>(`/reconcile/matches/${id}/decision`,
+    json({ action, reason, reviewer: "demo-reviewer" }));
+export const matchManually = (txnId: string, paymentId: string, reason: string) =>
+  request<{ match_id: string; status: string }>(`/reconcile/transactions/${txnId}/match`,
+    json({ expected_payment_id: paymentId, reason, reviewer: "demo-reviewer" }));
 export const fileUrl = (id: string) => `${API}/invoices/${id}/file`;
 export const money = (n: number | null) =>
   n === null ? "—" : n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
