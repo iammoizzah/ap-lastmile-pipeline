@@ -5,7 +5,7 @@ from PIL import Image
 
 from scripts.eval_pipeline import run_eval, score
 from tests.conftest import fake_extraction
-from app.routes import invoices as invoices_route
+from app.services import intake
 
 
 def rec(route, correct, ext_conf=0.87, flags=()):
@@ -59,7 +59,7 @@ def test_driver_end_to_end_through_the_real_api(client, monkeypatch, tmp_path):
                   open(tmp_path / f"r{i}.json", "w"))
         paths.append(str(p))
         queue.append(extracted)
-    monkeypatch.setattr(invoices_route, "extract_from_image",
+    monkeypatch.setattr(intake, "extract_from_image",
                         lambda path: fake_extraction(*queue.pop(0)))
 
     records = run_eval(client, "", paths)

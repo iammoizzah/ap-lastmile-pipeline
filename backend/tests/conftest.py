@@ -13,6 +13,7 @@ from app.database import Base, get_db
 from app.main import app
 from app.models import models
 from app.routes import invoices as invoices_route
+from app.services import intake
 from app.services.extraction import ExtractionResult, FieldResult
 
 
@@ -61,7 +62,7 @@ def client(monkeypatch, tmp_path):
     # Stub extraction: the image content is irrelevant. Tests set texts["current"] to a
     # (company, date, total) tuple before each upload.
     texts = {}
-    monkeypatch.setattr(invoices_route, "extract_from_image",
+    monkeypatch.setattr(intake, "extract_from_image",
                         lambda path: fake_extraction(*texts["current"]))
 
     c = TestClient(app)

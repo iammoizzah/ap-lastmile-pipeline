@@ -2,15 +2,16 @@ import os
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
+from app.connectors.registry import ConnectorFactory, get_erp_connector_factory
 from app.database import get_db
 from app.models.models import Invoice
-from app.services.audit import invoice_snapshot, log_event
-from app.services.extraction import extract_from_image
+from app.services.demo import check_demo_capacity
+from app.services.intake import DB_PREFIX, UnreadableImage, ingest_receipt, load_stored_file
 from app.services.matching import get_config, normalize_flags
-from app.services.pipeline import run_matching
+from app.services.posting import post_invoice
 from app.services.tenancy import get_demo_tenant
 
 router = APIRouter()
@@ -22,8 +23,10 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 @router.post("/upload")
-def upload_invoice(file: UploadFile = File(...), db: Session = Depends(get_db)):
+def upload_invoice(file: UploadFile = File(...), db: Session = Depends(get_db),
+                   erp_factory: ConnectorFactory = Depends(get_erp_connector_factory)):
     tenant = get_demo_tenant(db)
+    check_demo_capacity(db, tenant.id)
 
     # --- validate the upload (NFR: file type and size checks) ---
     ext = os.path.splitext(file.filename or "")[1].lower()
@@ -44,64 +47,17 @@ def upload_invoice(file: UploadFile = File(...), db: Session = Depends(get_db)):
                 raise HTTPException(status_code=413, detail="File too large (10 MB max).")
             out.write(chunk)
 
-    # --- extract ---
+    # --- extract, validate against the system of record, route ---
     try:
-        extraction = extract_from_image(saved_path)
-    except Exception as e:  # unreadable image, tesseract missing, etc.
+        invoice, extraction, match = ingest_receipt(db, tenant, saved_path)
+    except UnreadableImage as e:
         os.remove(saved_path)
         raise HTTPException(status_code=422, detail=f"Could not extract text from file: {e}")
 
-    total_value = None
-    if extraction.total.value is not None:
-        try:
-            total_value = float(extraction.total.value)
-        except ValueError:
-            pass
-
-    invoice = Invoice(
-        tenant_id=tenant.id,
-        source_file_url=saved_path,
-        extracted_vendor=extraction.company.value,
-        extracted_date=extraction.date.value,
-        extracted_total=total_value,
-        extracted_line_items=[],
-        extraction_confidence=extraction.overall_confidence,
-        extraction_method="ocr_rules",
-        status="pending_review",
-    )
-    db.add(invoice)
-    db.flush()  # assigns invoice.id
-
-    log_event(
-        db, tenant_id=tenant.id, actor="system", action="invoice_extracted",
-        entity_type="invoice", entity_id=invoice.id, before=None,
-        after={
-            "vendor": {"value": extraction.company.value, "confidence": extraction.company.confidence,
-                       "reason": extraction.company.reason},
-            "date": {"value": extraction.date.value, "confidence": extraction.date.confidence,
-                     "reason": extraction.date.reason},
-            "total": {"value": extraction.total.value, "confidence": extraction.total.confidence,
-                      "reason": extraction.total.reason},
-            "overall_confidence": extraction.overall_confidence,
-            "method": "ocr_rules",
-        })
-
-    # --- validate against the system of record, then route ---
-    match = run_matching(db, invoice, tenant)
-    log_event(
-        db, tenant_id=tenant.id, actor="system", action="invoice_matched",
-        entity_type="invoice", entity_id=invoice.id, before=None, after=match.to_dict())
-
-    # Fast-track invoices still wait for a human unless the tenant opted in.
-    if match.route == "fast_track" and get_config(tenant.config)["auto_approve_enabled"]:
-        before = invoice_snapshot(invoice)
-        invoice.status = "approved"
-        log_event(
-            db, tenant_id=tenant.id, actor="system", action="invoice_auto_approved",
-            entity_type="invoice", entity_id=invoice.id, before=before,
-            after=invoice_snapshot(invoice))
-
     db.commit()
+    cfg = get_config(tenant.config)
+    if invoice.status == "approved" and cfg["post_to_erp_on_approval"]:
+        post_invoice(db, invoice, tenant, erp_factory(cfg))  # auto-approved: post it too
     db.refresh(invoice)
 
     return {
@@ -165,6 +121,11 @@ def get_invoice_file(invoice_id: str, db: Session = Depends(get_db)):
     """Serves the original image so the review screen can show it next to the extracted fields."""
     tenant = get_demo_tenant(db)
     inv = db.query(Invoice).filter(Invoice.id == invoice_id, Invoice.tenant_id == tenant.id).first()
+    if inv and (inv.source_file_url or "").startswith(DB_PREFIX):
+        stored = load_stored_file(db, tenant.id, inv.source_file_url)
+        if stored:
+            return Response(stored.content, media_type=stored.content_type,
+                            headers={"X-Content-Type-Options": "nosniff"})
     if inv is None or not inv.source_file_url or not os.path.exists(inv.source_file_url):
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(inv.source_file_url)
