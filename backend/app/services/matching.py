@@ -36,6 +36,10 @@ DEFAULT_CONFIG = {
     "erp_max_attempts": 3,            # attempts per posting run before it is marked post_failed
     "erp_retry_backoff_seconds": 0.5, # first retry waits this long, then doubles
     "payment_terms_days": 30,         # expected payment date = invoice date + terms
+    # Cost per invoice used for the savings estimate (US$). Published benchmarks put manual
+    # processing at $10-15 and automated at $2-3; these are the ends that flatter us least.
+    "benchmark_manual_cost": 10.0,
+    "benchmark_automated_cost": 3.0,
     "erp": {"connector": "mock", "failure_rate": 0.0, "timeout_rate": 0.0},
 }
 
