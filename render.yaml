@@ -1,0 +1,18 @@
+# Render Blueprint for the API. The database is on Neon and the frontend on Vercel.
+services:
+  - type: web
+    name: ap-lastmile-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL      # Neon connection string, entered in the Render dashboard
+        sync: false
+      - key: CORS_ORIGINS      # your Vercel URL, e.g. https://ap-lastmile.vercel.app
+        sync: false
+      - key: FILE_STORAGE      # free instances lose their disk on restart
+        value: database
+      - key: DEMO_MODE
+        value: "true"

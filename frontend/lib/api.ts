@@ -1,4 +1,4 @@
-export const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+export const API = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
 
 export type Severity = "high" | "medium" | "low";
 export interface Flag { code: string; reason: string; severity: Severity }
@@ -33,7 +33,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(`${API}${path}`, { cache: "no-store", ...init });
   } catch {
-    throw new Error(`Can't reach the API at ${API}. Start it with: uvicorn app.main:app --reload`);
+    throw new Error(API.includes("localhost")
+      ? `Can't reach the API at ${API}. Start it with: uvicorn app.main:app --reload`
+      : "Can't reach the server. It sleeps when idle and takes about a minute to wake, so try again shortly.");
   }
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
@@ -99,6 +101,28 @@ export const decideMatch = (id: string, action: "confirm" | "reject", reason?: s
 export const matchManually = (txnId: string, paymentId: string, reason: string) =>
   request<{ match_id: string; status: string }>(`/reconcile/transactions/${txnId}/match`,
     json({ expected_payment_id: paymentId, reason, reviewer: "demo-reviewer" }));
+export interface Metrics {
+  simulated_activity: boolean;
+  invoices: { total: number; by_status: Record<string, number>; average_extraction_confidence: number | null;
+              stages: { stage: string; count: number }[] };
+  routing: { fast_track: number; review: number; fast_track_rate: number | null;
+             fast_track_decided: number; fast_track_changed: number };
+  review: { decided: number; approved_unchanged: number; corrected: number; rejected: number;
+            human_override_rate: number | null; flag_overrides: number; flag_override_rate: number | null };
+  flags: { code: string; count: number }[];
+  erp: { posted: number; failed: number; attempts: number; posted_first_try: number; duplicates_prevented: number };
+  cycle_time: { invoices: number; average_seconds: number | null; median_seconds: number | null };
+  reconciliation: { expected_payments: number; matched: number; match_rate: number | null; suggestions_decided: number;
+                    suggestions_accepted: number; suggestion_acceptance_rate: number | null; manual_matches: number };
+  savings: { qualifying_invoices: number; manual_cost: number; automated_cost: number; currency: string; estimated_saving: number };
+}
+export const getMetrics = () => request<Metrics>("/metrics");
+export const getDemoStatus = () => request<{ demo: boolean }>("/demo/status");
+export const uploadReceipt = (file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return request<{ invoice_id: string; status: string; route: string }>("/invoices/upload", { method: "POST", body: form });
+};
 export const fileUrl = (id: string) => `${API}/invoices/${id}/file`;
 export const money = (n: number | null) =>
   n === null ? "—" : n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

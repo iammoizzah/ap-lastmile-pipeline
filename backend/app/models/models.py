@@ -2,7 +2,8 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
-    Column, String, Float, DateTime, ForeignKey, Integer, JSON, Text, Boolean, UniqueConstraint
+    Column, String, Float, DateTime, ForeignKey, Integer, JSON, LargeBinary, Text, Boolean,
+    UniqueConstraint
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
@@ -82,6 +83,17 @@ class Invoice(Base):
 
     status = Column(String, default="pending_review")
     # pending_review | approved | rejected | posted | post_failed | paid
+
+
+class StoredFile(Base):
+    """Uploaded images kept in the database (FILE_STORAGE=database). Used where the server's
+    disk is wiped on every restart, as on free hosting tiers."""
+    __tablename__ = "stored_files"
+    id = Column(UUID(as_uuid=False), primary_key=True, default=gen_uuid)
+    tenant_id = Column(UUID(as_uuid=False), ForeignKey("tenants.id"), nullable=False)
+    content_type = Column(String, nullable=False)
+    content = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
 
 
 class ReviewDecision(Base):

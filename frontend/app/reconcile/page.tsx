@@ -3,7 +3,9 @@ import { useCallback, useEffect, useState } from "react";
 import {
   BankLine, MatchSuggestion, OutstandingPayment, Reconciliation, StatementResult,
   decideMatch, getReconciliation, matchManually, money, uploadStatement,
+  API, getDemoStatus,
 } from "../../lib/api";
+import Nav from "../../components/Nav";
 
 const pct = (n: number | null) => (n === null ? "manual" : `${Math.round(n * 100)}%`);
 const signed = (n: number) => <span className={n < 0 ? "amount neg" : "amount"}>{n < 0 ? "−" : "+"}{money(Math.abs(n))}</span>;
@@ -40,7 +42,7 @@ export default function ReconcilePage() {
       <header className="top">
         <h1>Bank reconciliation</h1>
         {data && <span className="muted">as of {data.as_of}</span>}
-        <a className="navlink" style={{ marginLeft: "auto" }} href="/">← Invoice review</a>
+        <Nav />
       </header>
       {error && <div className="banner bad" role="alert">{error}</div>}
       {notice && <div className="banner good" role="status" onClick={() => setNotice(null)}>{notice}</div>}
@@ -117,6 +119,8 @@ function Stat({ n, label, warn }: { n: number; label: string; warn?: boolean }) 
 function Upload({ onDone, onError }: { onDone: (r: StatementResult) => void; onError: (m: string) => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const [demo, setDemo] = useState(false);
+  useEffect(() => { getDemoStatus().then((d) => setDemo(d.demo)).catch(() => undefined); }, []);
   return (
     <div className="upload">
       <strong>Bank statement</strong>
@@ -128,7 +132,8 @@ function Upload({ onDone, onError }: { onDone: (r: StatementResult) => void; onE
           setBusy(false);
         }}>{busy ? "Uploading…" : "Upload and match"}</button>
       </div>
-      <small>CSV from any bank. Re-uploading an overlapping statement never duplicates lines.</small>
+      <small>CSV from any bank. Re-uploading an overlapping statement never duplicates lines.
+        {demo && <> Nothing to upload? <a href={`${API}/demo/statement`}>Download a sample statement</a>. Use made-up data only: this demo is public.</>}</small>
     </div>
   );
 }

@@ -10,7 +10,12 @@ DATABASE_URL = os.getenv(
     "postgresql+psycopg2://ap_user:ap_pass@localhost:5432/ap_pipeline",
 )
 
-engine = create_engine(DATABASE_URL, echo=False, future=True)
+# Hosts hand out "postgres://..." URLs, which SQLAlchemy does not accept.
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"):]
+
+# pool_pre_ping replaces connections a serverless Postgres closed while it was asleep.
+engine = create_engine(DATABASE_URL, echo=False, future=True, pool_pre_ping=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 

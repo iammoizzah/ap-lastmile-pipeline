@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.models import ReconciliationMatch
 from app.services import reconcile_pipeline as rp
+from app.services.demo import DEMO_MAX_STATEMENT_BYTES, demo_mode
 from app.services.tenancy import get_demo_tenant
 
 router = APIRouter()
@@ -44,9 +45,10 @@ def upload_statement(file: UploadFile = File(...), db: Session = Depends(get_db)
     tenant = get_demo_tenant(db)
     if not (file.filename or "").lower().endswith((".csv", ".txt")):
         raise HTTPException(status_code=415, detail="Upload the bank statement as a .csv file.")
-    content = file.file.read(MAX_STATEMENT_BYTES + 1)
-    if len(content) > MAX_STATEMENT_BYTES:
-        raise HTTPException(status_code=413, detail="Statement too large (5 MB max).")
+    limit = DEMO_MAX_STATEMENT_BYTES if demo_mode() else MAX_STATEMENT_BYTES
+    content = file.file.read(limit + 1)
+    if len(content) > limit:
+        raise HTTPException(status_code=413, detail=f"Statement too large ({limit // 1024} KB max).")
     try:
         summary = rp.import_statement(db, tenant, content, file.filename, actor="reviewer:demo-reviewer")
     except rp.ReconcileError as e:

@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 import { getQueue, QueueItem } from "../lib/api";
 import QueueList from "../components/QueueList";
 import InvoiceDetail from "../components/InvoiceDetail";
+import Nav from "../components/Nav";
+import ReceiptUpload from "../components/ReceiptUpload";
 
 const TABS = [
   { key: "pending_review", label: "Needs review" },
@@ -62,15 +64,20 @@ export default function Home() {
           ))}
         </nav>
         <span className="count">{items.length} in this list</span>
-        <a className="navlink" href="/reconcile">Reconciliation →</a>
+        <Nav />
       </header>
       {error && <div className="banner bad" role="alert">{error}</div>}
       {notice && <div className="banner good" role="status" onClick={() => setNotice(null)}>{notice}</div>}
+      <ReceiptUpload onError={setError} onUploaded={(id, message) => {
+        setNotice(message);
+        setError(null);
+        if (tab === "pending_review") load(id); else { setSelected(id); setTab("pending_review"); }
+      }} />
       <main className="split">
         <QueueList items={items} selected={selected} loading={loading} onSelect={setSelected} />
         {selected
           ? <InvoiceDetail key={selected} id={selected} onDecided={onDecided} />
-          : <section className="empty"><p>{loading ? "Loading…" : "No invoices in this list. Upload some with scripts/batch_ingest.py."}</p></section>}
+          : <section className="empty"><p>{loading ? "Loading…" : "No invoices in this list."}</p></section>}
       </main>
     </div>
   );

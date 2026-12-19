@@ -54,6 +54,7 @@ flowchart LR
     D -.-> AUD
     P -.-> AUD
     RQ -.-> AUD
+    AUD --> MET["6 · Metrics dashboard"]
 ```
 
 Every arrow into the audit log is written in the same transaction as the change it describes. The ERP is the one external system, so the posting service commits each attempt as it happens and never holds a database transaction open across the network call.
@@ -97,7 +98,7 @@ docs/
 
 ## Status
 
-Milestones 1 to 5 are done: extraction, matching, human review, ERP write-back and bank reconciliation run end to end, from a receipt image to a paid invoice. Next is the metrics dashboard and deployment (Milestone 6). See the roadmap below and `docs/MVP_SPEC.md` §8.
+Milestones 1 to 5 and the metrics dashboard are done, so the pipeline runs end to end from a receipt image to a paid, reconciled invoice. It is packaged for free hosting; see [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ## Local setup
 
@@ -108,13 +109,13 @@ docker compose up -d
 # 2. Set up the Python backend
 cd backend
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 cp .env.example .env
 
 # 3. Create tables (re-run after pulling new milestones; it only adds missing tables)
 python scripts/init_db.py
 
-# 4. Seed demo tenant, vendors, POs, synthetic bank transactions
+# 4. Seed demo tenant, vendors and POs
 python scripts/seed.py
 
 # 5. (Optional) download real sample invoice receipts for extraction testing
@@ -131,7 +132,9 @@ cd ../frontend && npm install && npm run dev
 
 Run the tests with `cd backend && python -m pytest -q`. To watch the ERP retry path in the demo, set the tenant's config to `{"erp": {"connector": "mock", "failure_rate": 0.5}}`.
 
-To demo reconciliation, approve a few invoices (each one posts to the ERP and creates an expected payment), then build a statement and upload it at http://localhost:3000/reconcile:
+To fill an empty database with a complete worked example, run `python scripts/init_db.py && python scripts/seed_demo.py` (instead of `seed.py`), then open http://localhost:3000/dashboard.
+
+To demo reconciliation by hand, approve a few invoices (each one posts to the ERP and creates an expected payment), then build a statement and upload it at http://localhost:3000/reconcile:
 
 ```bash
 cd backend && python scripts/make_bank_statement.py --out data/demo_statement.csv
@@ -148,7 +151,7 @@ The build is split into six milestones. Each one ends with something you can run
 | 3   | PO matching, review queue, audit log             | Done                                |
 | 4   | Mock ERP write-back and expected payments        | Done                                |
 | 5   | Bank reconciliation                              | Done                                |
-| 6   | Metrics dashboard and cloud deployment           | Planned                             |
+| 6   | Metrics dashboard and cloud deployment           | Dashboard done, ready to deploy     |
 
 ### Milestone 1: Foundation
 
@@ -243,7 +246,7 @@ See [`docs/EVALUATION.md`](docs/EVALUATION.md) for the full method and results.
 - **What still needs a person:** unexplained money out (duplicate payments, missing invoices, fees), and posted invoices still unpaid, marked overdue once past the date window.
 - **Screen:** `/reconcile` in the frontend, with statement upload, a summary, suggestions showing their evidence, unmatched lines with manual matching, and outstanding payments. Paid invoices get their own tab in invoice review.
 - **Demo data:** `scripts/make_bank_statement.py` builds a deliberately messy statement from the tenant's real expected payments. It includes fees, date drift, truncated names, missing references, one invoice paid twice, unpaid invoices and unrelated lines. `seed.py` no longer seeds bank lines.
-- **Tests:** parser formats, matcher rules and the API flow (99 tests in total).
+- **Tests:** parser formats, matcher rules and the API flow .
 
 **Done when:** uploading a synthetic statement produces suggested matches with reasons, and confirming one marks the expected payment as matched. ✅
 
@@ -251,16 +254,20 @@ See [`docs/EVALUATION.md`](docs/EVALUATION.md) for the full method and results.
 
 **Objective:** a public demo that reports measurable outcomes.
 
-- `/metrics` aggregates: invoices processed, fast-track versus escalated rate, human override rate, average time from upload to posted, reconciliation match rate, and estimated time and cost saved against published AP benchmarks.
-- Dashboard and review screens in Next.js.
-- Deployment on free tiers: frontend on Vercel, backend on Render, database on Neon or Supabase.
+- **Metrics** (`app/services/metrics.py`, `GET /metrics`): computed from the rows and audit entries the pipeline already writes, so the dashboard cannot drift from the record. It covers the fast-track rate, human override rate, average and median upload-to-posted time, ERP retries, duplicates prevented, and the bank match rate.
+- **A deliberately cautious savings estimate:** it uses the ends of the published ranges that flatter the system least ($10 manual, $3 automated), and counts only invoices that were fast-tracked, posted, and approved without changes. Anything a person fully reviewed counts as no saving. Time saved is not estimated, because there is no measured baseline for it.
+- **Dashboard** (`/dashboard`): headline figures, how far invoices got, why they were flagged, and the details behind each rate. Receipts can now be uploaded from the review screen too.
+- **Demo data** (`scripts/seed_demo.py`): pushes synthetic receipts through the real OCR, matching, review, ERP and reconciliation code, and leaves some work unfinished for visitors. The dashboard states that the activity is simulated.
+- **Deployment:** a Docker image with Tesseract, a Render blueprint, images stored in Postgres (free servers lose their disk on restart), restricted CORS, and upload limits for the public demo.
+- **CI:** GitHub Actions runs the tests, the whole flow on Postgres with real OCR, the frontend build and the image build.
 
-**Done when:** the full flow runs on a public URL and the dashboard shows real numbers from a seeded run.
+**Done when:** the full flow runs on a public URL and the dashboard shows real numbers from a seeded run. The code is ready; the public URL needs the steps in [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ### Known limitations
 
 - Invoice data is real (SROIE receipts). Purchase orders and bank data are synthetic, generated for the demo, because no public dataset of real ones exists.
 - Extraction accuracy is bounded by OCR quality on poor scans.
-- Cost and time savings are estimates against published industry benchmarks, not measured at a real customer.
+- The cost saving is an estimate against published industry benchmarks, not measured at a real customer.
+- The hosted demo uses synthetic receipts, which are much cleaner than real scans. Its accuracy says nothing about real accuracy; [`docs/EVALUATION.md`](docs/EVALUATION.md) does.
 - Authentication is simplified for the MVP. Every query is already scoped by tenant, so adding real auth changes one function.
 - A Postgres status column stands in for a message queue. A production deployment would use SQS or Redis workers.
