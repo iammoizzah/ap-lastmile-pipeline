@@ -1,3 +1,4 @@
+# What the API needs to run. For tests and scripts install requirements-dev.txt.
 fastapi==0.115.0
 uvicorn[standard]==0.30.6
 sqlalchemy==2.0.35
@@ -13,13 +14,3 @@ pyjwt==2.9.0
 # Extraction
 pytesseract==0.3.13
 Pillow==10.4.0
-
-# Seed / synthetic data
-Faker==29.0.0
-
-# Optional: SROIE download (Milestone 1 helper only)
-datasets==3.0.1
-
-pytest>=8.0
-httpx>=0.27
-requests>=2.32

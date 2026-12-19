@@ -1,0 +1,8 @@
+# Everything in requirements.txt plus tests, seeding and the dataset downloader.
+-r requirements.txt
+
+pytest>=8.0
+httpx>=0.27
+requests>=2.32
+Faker==29.0.0      # scripts/seed.py
+datasets==3.0.1    # scripts/download_sroie.py
