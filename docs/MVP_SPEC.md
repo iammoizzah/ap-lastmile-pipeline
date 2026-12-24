@@ -1,7 +1,7 @@
 # MVP Spec — AP Last-Mile Pipeline
 **Last-mile AI integration for enterprise accounts payable: invoice intake → human-reviewed approval → mock ERP write-back → bank reconciliation.**
 
-Status: Draft v1 · Owner: [you] · Target: FDE portfolio project
+Status: Built (this is the original plan) · Target: FDE portfolio project
 
 ---
 

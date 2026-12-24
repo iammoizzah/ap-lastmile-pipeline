@@ -22,6 +22,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus
 .tab { border: 0; background: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; color: var(--muted); }
 .tab.on { background: var(--ink); color: #fff; }
 .banner { margin: 8px 20px 0; padding: 10px 14px; border-radius: 6px; }
+.banner.info { background: #e4eff0; color: var(--ink); font-size: 14px; } .banner.info a { color: var(--accent); }
 .banner.bad { background: var(--high-bg); color: var(--high); } .banner.good { background: var(--good-bg); color: var(--good); cursor: pointer; }
 
 .split { flex: 1; display: grid; grid-template-columns: 330px minmax(0, 1fr); min-height: 0; }
