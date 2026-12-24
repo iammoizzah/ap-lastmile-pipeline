@@ -1,13 +1,56 @@
 # AP Last-Mile Pipeline
-![alt text](image.png)
-An integration layer that makes AI safe to use inside real accounts payable workflows. It extracts invoice data with OCR, scores its own confidence, routes uncertain items to a human reviewer, writes only approved results to a mock ERP, and reconciles payments against bank statements, with an audit log of every decision.
 
-**Why it exists:**
-manual invoice processing costs an estimated $10-15 per invoice and ~17 days of cycle time. The model reading the invoice is the easy part. The hard part is the last mile: governance, legacy-system write-back, and per-customer configuration.
+[![CI](https://github.com/iammoizzah/ap-lastmile-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/iammoizzah/ap-lastmile-pipeline/actions/workflows/ci.yml)
 
-Built as a portfolio project demonstrating Forward Deployed Engineering skills: bridging demo-grade AI with the messy, governed reality of enterprise workflows.
+**[Try the live demo](https://ap-lastmile-pipeline.vercel.app)** (free hosting: the first visit can take about a minute to wake up)
 
-See [`docs/MVP_SPEC.md`](docs/MVP_SPEC.md) for the full spec: user stories, data model, architecture, milestones, and metrics.
+An accounts payable pipeline that takes a receipt image all the way to a paid, reconciled invoice. It reads the receipt with OCR, checks the result against purchase orders, asks a person to approve it, posts it to a mock ERP without ever booking it twice, and matches it to the bank statement. Every step is written to an audit log.
+
+![Invoice review: the receipt next to what the system read, why it believes it, and what looks wrong](docs/images/review.png)
+
+## Why I built it
+
+Processing an invoice by hand costs an estimated $10 to $15. Reading the invoice is the easy part to automate. The hard part is the last mile: knowing when the reading is wrong, fitting into a company's approval rules, and writing to a system of record that times out and can't be rolled back.
+
+This is a portfolio project for Forward Deployed Engineering, which is mostly about that last mile.
+
+## Results
+
+Measured on **100 real scanned receipts that were never looked at during development**, with the code frozen first:
+
+| | Trusting OCR confidence alone | This pipeline |
+|---|---|---|
+| Wrong invoices caught before posting | 38 of 56 (68%) | **55 of 56 (98%)** |
+| Invoices sent to full human review | 53 | 88 |
+
+- **OCR alone was not safe to automate.** It got the vendor or total wrong on 56 of the 100 receipts, often with high confidence. Checking against purchase orders caught what the OCR score missed.
+- **Safety has a price.** Catching each extra error cost about two extra human reviews.
+- **Read these with care.** The receipts are real, but the purchase orders were generated from the correct answers, so a real ERP would be harder.
+- **Extraction has improved since.** Overall field accuracy was 58.3% on those unseen receipts. A later rewrite raised it from 70.7% to 78.7% on the development receipts, but that has not been re-tested on unseen ones.
+
+Full method, confidence intervals and limitations: [`docs/EVALUATION.md`](docs/EVALUATION.md).
+
+## Try it in two minutes
+
+1. Open the [live demo](https://ap-lastmile-pipeline.vercel.app). The riskiest invoice is at the top, with the reason it was flagged.
+2. Click **Download a sample**, then upload that receipt. The system reads it and finds its purchase order.
+3. Click **Approve**. It posts to the ERP and gets a document number.
+4. Open **Reconciliation**, download the sample bank statement and upload it. The payment is matched, even if a bank fee changed the amount.
+5. Confirm the match, then open **Metrics** to see the numbers move.
+
+The demo is public and has no login, so please use the sample files, not real documents.
+
+| Bank reconciliation | Metrics |
+|---|---|
+| ![Suggested bank matches with their evidence](docs/images/reconcile.png) | ![Metrics dashboard with simulated activity](docs/images/dashboard.png) |
+
+## Engineering decisions worth a look
+
+- **An invoice can't be booked twice.** If the ERP times out after saving, the retry sends the same idempotency key and gets the original document back. [`posting.py`](backend/app/services/posting.py)
+- **Confidence comes from evidence.** The total is voted on by independent clues, such as the TOTAL line and cash minus change. If they disagree, confidence drops and a person looks. [`extraction.py`](backend/app/services/extraction.py)
+- **A new customer is mostly configuration.** Tolerances, payment terms and bank CSV layouts are set per tenant, and the ERP sits behind a one-method interface. [`matching.py`](backend/app/services/matching.py), [`connectors/`](backend/app/connectors)
+- **Overriding a warning leaves a trace.** Approving over a serious flag needs a written reason, and the audit log keeps the before and after.
+- **The savings figure is cautious.** It counts only fast-tracked invoices that needed no correction, using the cautious end of published costs. [`metrics.py`](backend/app/services/metrics.py)
 
 ## Architecture
 
@@ -62,7 +105,7 @@ Every arrow into the audit log is written in the same transaction as the change 
 | Layer | Where | What it guarantees |
 |---|---|---|
 | Extraction | `backend/app/services/extraction.py`, `ocr.py` | Every field has a value, a confidence and a plain-English reason. Totals are voted on by independent evidence (TOTAL lines, cash minus change, rounding), and conflicting evidence lowers confidence. |
-| Matching and routing | `backend/app/services/matching.py`, `pipeline.py` | Extraction is checked against a second source of truth (vendor master, POs, earlier invoices). Nothing auto-approves unless the tenant opts in. |
+| Matching and routing | `backend/app/services/matching.py`, `pipeline.py` | Extracted data is checked against a second source of truth (vendor master, POs, earlier invoices). Nothing auto-approves unless the tenant opts in. |
 | Review | `backend/app/routes/review.py`, `frontend/` | Rejections need a reason, overriding a high-severity flag needs a written reason, and a decision can't be made twice. |
 | ERP write-back | `backend/app/services/posting.py`, `backend/app/connectors/` | Same idempotency key on every attempt, so a lost response can't book an invoice twice. Transient errors are retried; business rejections are not. |
 | Reconciliation | `backend/app/services/bank_csv.py`, `reconciliation.py`, `reconcile_pipeline.py` | Any bank's CSV layout is a tenant config, not code. Every suggested match states its amount, date and reference evidence. Matches are one-to-one, and nothing is confirmed without a reviewer unless the tenant opts in. |
@@ -70,35 +113,31 @@ Every arrow into the audit log is written in the same transaction as the change 
 
 ## Stack
 
-- **Frontend:** Next.js (Vercel)
-- **Backend:** FastAPI (Render)
-- **Database:** Postgres (Neon / Supabase)
-- **Storage:** Supabase Storage
-- **Extraction:** Tesseract OCR + rule-based parsing (optional LLM path, flagged)
+- **Frontend:** Next.js and TypeScript, on Vercel
+- **Backend:** FastAPI and SQLAlchemy in Docker, on Render
+- **Database and receipt images:** Postgres, on Neon
+- **Extraction:** Tesseract OCR and rule-based parsing, with no paid AI services
+- **CI:** GitHub Actions runs 107 tests, then the whole flow on Postgres with real OCR
 
-Entirely free-tier deployable — no paid infra required.
+Everything runs on free plans.
 
 ## Project structure
 
 ```
 backend/
   app/
-    routes/       # FastAPI route handlers (invoices, review, erp)
-    services/     # extraction, matching, posting, audit logic
-    connectors/   # ERP connector interface + mock ERP (swap point for SAP / NetSuite)
-    models/       # SQLAlchemy models
-  migrations/     # DB migrations
-  scripts/        # seed data, dataset download helpers
+    routes/       # API endpoints
+    services/     # extraction, matching, posting, reconciliation, metrics, audit
+    connectors/   # ERP interface and mock ERP (where SAP or NetSuite would plug in)
+    models/       # database tables
+  scripts/        # database setup, demo data, evaluation
+  tests/
 frontend/
-  app/            # Next.js app router pages
-  components/     # shared UI components
-docs/
-  MVP_SPEC.md     # full MVP specification
+  app/            # review, reconciliation and metrics pages
+  components/
+docs/             # MVP spec and evaluation
+render.yaml       # API deployment
 ```
-
-## Status
-
-Milestones 1 to 5 and the metrics dashboard are done, so the pipeline runs end to end from a receipt image to a paid, reconciled invoice. It is packaged for free hosting; see [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ## Local setup
 
@@ -140,18 +179,12 @@ To demo reconciliation by hand, approve a few invoices (each one posts to the ER
 cd backend && python scripts/make_bank_statement.py --out data/demo_statement.csv
 ```
 
-## Roadmap and Status
+## How it was built
 
-The build is split into six milestones. Each one ends with something you can run and demo.
+Six milestones, all done. Each ended with something that could be run and demonstrated. The original plan is in [`docs/MVP_SPEC.md`](docs/MVP_SPEC.md).
 
-| #   | Milestone                                        | Status                              |
-| --- | ------------------------------------------------ | ----------------------------------- |
-| 1   | Repo, schema, seed data, real receipt dataset    | Done                                |
-| 2   | Invoice ingestion and extraction with confidence | Done                                |
-| 3   | PO matching, review queue, audit log             | Done                                |
-| 4   | Mock ERP write-back and expected payments        | Done                                |
-| 5   | Bank reconciliation                              | Done                                |
-| 6   | Metrics dashboard and cloud deployment           | Dashboard done, ready to deploy     |
+<details>
+<summary><strong>Milestone details</strong></summary>
 
 ### Milestone 1: Foundation
 
@@ -220,7 +253,7 @@ See [`docs/EVALUATION.md`](docs/EVALUATION.md) for the full method and results.
   - On success the invoice becomes `posted`, and an **expected payment** (invoice date + `payment_terms_days`) is created for bank reconciliation.
 - **Approval stays separate from posting:** an approval is committed before posting starts. If the ERP is down, the decision stands and the invoice moves to `post_failed`, where it shows in its own review tab with a **Retry posting** button.
 - **API:** `POST /erp/invoices/{id}/post` (post or retry; re-posting a posted invoice is a no-op), `GET /erp/postings`, `GET /erp/expected-payments`, and `GET /erp/mock/documents` (the mock ledger, to show there are no duplicates).
-- **Tests:** retry after a 503, a timeout after write producing exactly one ledger document, an outage followed by a manual retry, a rejection that is not retried, idempotent re-posting, and only approved invoices being postable (69 tests in total).
+- **Tests:** retry after a 503, a timeout after write producing exactly one ledger document, an outage followed by a manual retry, a rejection that is not retried, idempotent re-posting, and only approved invoices being postable.
 
 **Done when:** approving an invoice produces a `posted` invoice and an expected-payment record, and re-posting the same invoice does not create a second one. ✅
 
@@ -246,7 +279,7 @@ See [`docs/EVALUATION.md`](docs/EVALUATION.md) for the full method and results.
 - **What still needs a person:** unexplained money out (duplicate payments, missing invoices, fees), and posted invoices still unpaid, marked overdue once past the date window.
 - **Screen:** `/reconcile` in the frontend, with statement upload, a summary, suggestions showing their evidence, unmatched lines with manual matching, and outstanding payments. Paid invoices get their own tab in invoice review.
 - **Demo data:** `scripts/make_bank_statement.py` builds a deliberately messy statement from the tenant's real expected payments. It includes fees, date drift, truncated names, missing references, one invoice paid twice, unpaid invoices and unrelated lines. `seed.py` no longer seeds bank lines.
-- **Tests:** parser formats, matcher rules and the API flow .
+- **Tests:** parser formats, matcher rules and the API flow.
 
 **Done when:** uploading a synthetic statement produces suggested matches with reasons, and confirming one marks the expected payment as matched. ✅
 
@@ -261,11 +294,14 @@ See [`docs/EVALUATION.md`](docs/EVALUATION.md) for the full method and results.
 - **Deployment:** a Docker image with Tesseract, a Render blueprint, images stored in Postgres (free servers lose their disk on restart), restricted CORS, and upload limits for the public demo.
 - **CI:** GitHub Actions runs the tests, the whole flow on Postgres with real OCR, the frontend build and the image build.
 
-**Done when:** the full flow runs on a public URL and the dashboard shows real numbers from a seeded run. The code is ready; the public URL needs the steps in [`docs/DEPLOY.md`](docs/DEPLOY.md).
+**Done when:** the full flow runs on a public URL and the dashboard shows real numbers from a seeded run. ✅ Live at https://ap-lastmile-pipeline.vercel.app.
 
-### Known limitations
+</details>
+
+## Known limitations
 
 - Invoice data is real (SROIE receipts). Purchase orders and bank data are synthetic, generated for the demo, because no public dataset of real ones exists.
+- The ERP is a mock, built to fail the way real ones do. No real SAP or NetSuite connector exists yet.
 - Extraction accuracy is bounded by OCR quality on poor scans.
 - The cost saving is an estimate against published industry benchmarks, not measured at a real customer.
 - The hosted demo uses synthetic receipts, which are much cleaner than real scans. Its accuracy says nothing about real accuracy; [`docs/EVALUATION.md`](docs/EVALUATION.md) does.
