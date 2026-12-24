@@ -5,6 +5,7 @@ import {
   decideMatch, getReconciliation, matchManually, money, uploadStatement,
   API, getDemoStatus,
 } from "../../lib/api";
+import DemoBar from "../../components/DemoBar";
 import Nav from "../../components/Nav";
 
 const pct = (n: number | null) => (n === null ? "manual" : `${Math.round(n * 100)}%`);
@@ -44,6 +45,7 @@ export default function ReconcilePage() {
         {data && <span className="muted">as of {data.as_of}</span>}
         <Nav />
       </header>
+      <DemoBar />
       {error && <div className="banner bad" role="alert">{error}</div>}
       {notice && <div className="banner good" role="status" onClick={() => setNotice(null)}>{notice}</div>}
 
@@ -107,7 +109,7 @@ function summarise(r: StatementResult) {
   const parts = [`Imported ${r.inserted} bank lines`];
   if (r.duplicates_skipped) parts.push(`skipped ${r.duplicates_skipped} already imported`);
   if (r.errors.length) parts.push(`${r.errors.length} unreadable (row ${r.errors.map((e) => e.row).join(", ")})`);
-  parts.push(`${r.suggestions_created} suggested matches`);
+  parts.push(`${r.suggestions_created} suggested match${r.suggestions_created === 1 ? "" : "es"}`);
   if (r.auto_confirmed) parts.push(`${r.auto_confirmed} auto-confirmed`);
   return parts.join(", ") + ".";
 }

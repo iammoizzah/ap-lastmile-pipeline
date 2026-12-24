@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import DemoBar from "../../components/DemoBar";
 import Nav from "../../components/Nav";
 import { Metrics, getMetrics } from "../../lib/api";
 
@@ -20,6 +21,7 @@ export default function Dashboard() {
   return (
     <div className="shell" style={{ height: "auto", minHeight: "100vh" }}>
       <header className="top"><h1>Metrics</h1><Nav /></header>
+      <DemoBar />
       {error && <div className="banner bad" role="alert">{error}</div>}
       <main className="recon">
         {!m ? !error && <p className="muted">Loading…</p> : <Body m={m} />}

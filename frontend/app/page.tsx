@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getQueue, QueueItem } from "../lib/api";
 import QueueList from "../components/QueueList";
 import InvoiceDetail from "../components/InvoiceDetail";
+import DemoBar from "../components/DemoBar";
 import Nav from "../components/Nav";
 import ReceiptUpload from "../components/ReceiptUpload";
 
@@ -66,6 +67,7 @@ export default function Home() {
         <span className="count">{items.length} in this list</span>
         <Nav />
       </header>
+      <DemoBar />
       {error && <div className="banner bad" role="alert">{error}</div>}
       {notice && <div className="banner good" role="status" onClick={() => setNotice(null)}>{notice}</div>}
       <ReceiptUpload onError={setError} onUploaded={(id, message) => {
